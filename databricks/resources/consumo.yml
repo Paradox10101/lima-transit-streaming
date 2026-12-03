@@ -1,0 +1,33 @@
+resources:
+  sql_warehouses:
+    lima_transit:
+      name: lima-transit-wh
+      cluster_size: 2X-Small
+      warehouse_type: PRO
+      enable_serverless_compute: true
+      min_num_clusters: 1
+      max_num_clusters: 1
+      auto_stop_mins: 5
+
+  alerts:
+    congestion:
+      display_name: Congestión en corredores de Lima
+      query_text: |
+        SELECT count(*) AS episodios
+        FROM ${var.catalogo}.gold.episodios_congestion
+        WHERE fin >= current_timestamp() - INTERVAL 30 MINUTES
+      warehouse_id: ${resources.sql_warehouses.lima_transit.id}
+      evaluation:
+        comparison_operator: GREATER_THAN
+        source:
+          name: episodios
+        threshold:
+          value:
+            double_value: 0
+        notification:
+          subscriptions:
+            - user_email: ${var.correo_alertas}
+      schedule:
+        quartz_cron_schedule: '0 0/10 * * * ?'
+        timezone_id: America/Lima
+        pause_status: ${var.estado_alerta}

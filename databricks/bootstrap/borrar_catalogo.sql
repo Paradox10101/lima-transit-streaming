@@ -1,0 +1,1 @@
+DROP CATALOG IF EXISTS lima_transit CASCADE;

@@ -1,0 +1,20 @@
+resources:
+  pipelines:
+    lima_streaming:
+      name: lima_transit_streaming
+      catalog: ${var.catalogo}
+      schema: silver
+      serverless: true
+      continuous: false
+      root_path: ../src
+      configuration:
+        lima.catalogo: ${var.catalogo}
+        lima.eh.namespace: ${var.eh_namespace}
+        lima.eh.topico: ${var.eh_topico}
+        lima.eh.grupo: ${var.eh_grupo}
+        lima.eh.scope: ${resources.secret_scopes.lima_transit.name}
+        lima.eh.clave: conexion-escucha
+        lima.kafka.offsets_iniciales: earliest
+      libraries:
+        - glob:
+            include: ../src/transformations/**
