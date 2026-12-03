@@ -6,6 +6,8 @@
 ![Container Apps](https://img.shields.io/badge/Azure_Container_Apps-jobs-0078D4)
 ![Bicep](https://img.shields.io/badge/IaC-Bicep-2E7D32)
 ![GitHub Actions](https://img.shields.io/badge/CI-GitHub_Actions-2088FF?logo=githubactions&logoColor=white)
+[![Simulador](https://github.com/Paradox10101/lima-transit-streaming/actions/workflows/simulador.yml/badge.svg)](https://github.com/Paradox10101/lima-transit-streaming/actions/workflows/simulador.yml)
+![Licencia MIT](https://img.shields.io/badge/licencia-MIT-lightgrey)
 
 Monitor en tiempo real de buses en tres corredores reales de Lima:
 - **Fuente:** un simulador genera la posición GPS, la velocidad y los pasajeros de cada bus cada 5 segundos.
@@ -17,12 +19,18 @@ Toda la infraestructura se levanta y se borra con comandos.
 
 Es un proyecto propio, hecho por iniciativa personal para practicar streaming de punta a punta en Azure. Las rutas salen de OpenStreetMap; los buses y sus eventos son simulados.
 
+**Estado (diciembre de 2026):**
+- **Funcionando:** el simulador, sus pruebas y la integración continua.
+- **Listo para correr:** el despliegue en Azure.
+- **Pendiente:** su evidencia (conteos, latencias y capturas) se agrega a este README después de la primera ejecución.
+
 > **English summary.**
 > - **What:** a real-time transit monitor for three real corridors in Lima, Peru.
 > - **Source:** a Python simulator, running as an Azure Container Apps job, streams bus GPS events into Azure Event Hubs through its Kafka endpoint.
 > - **Pipeline:** a Lakeflow Spark Declarative Pipeline on serverless Azure Databricks lands raw events in Bronze. Silver handles data quality, quarantine and watermark-based deduplication of late and duplicate events. Gold computes 5-minute windowed speed per road segment and detects congestion episodes.
 > - **Serving:** a SQL alert notifies congestion by email.
 > - **Infrastructure:** Bicep for the Azure resources, a Declarative Automation Bundle for the Databricks resources, and GitHub Actions for tests and the container image.
+> - **Status:** the simulator, its tests and CI run today; execution evidence from Azure will be added after the first deployment.
 
 ## Contenido
 
@@ -39,7 +47,7 @@ Es un proyecto propio, hecho por iniciativa personal para practicar streaming de
 11. [Decisiones de diseño](#11-decisiones-de-diseño)
 12. [Pruebas](#12-pruebas)
 13. [Límites conocidos](#13-límites-conocidos)
-14. [Datos y licencias](#14-datos-y-licencias)
+14. [Licencias](#14-licencias)
 
 ## 1. Qué resuelve
 
@@ -226,7 +234,7 @@ Un solo pipeline serverless, `lima_transit_streaming`, con el catálogo `lima_tr
 - **Catálogo:** se crea con `CREATE CATALOG` en SQL, desde un job serverless de una sola corrida. En un workspace serverless, SQL es una de las vías documentadas para crear catálogos en el almacenamiento por defecto ([Microsoft Learn](https://learn.microsoft.com/en-us/azure/databricks/storage/default-storage)).
 - **GitHub Actions (`.github/workflows/simulador.yml`):**
   - corre las pruebas del simulador en cada cambio;
-  - en `main`, construye la imagen y la publica en `ghcr.io/<usuario>/lima-transit-simulador`.
+  - en `main`, construye la imagen y la publica en `ghcr.io/paradox10101/lima-transit-simulador`.
   - La imagen se construye en GitHub porque las tareas de Azure Container Registry están pausadas para los créditos gratuitos de Azure ([Microsoft Learn](https://learn.microsoft.com/en-us/azure/container-registry/container-registry-tasks-overview)).
 
 ## 9. Despliegue paso a paso
@@ -234,9 +242,9 @@ Un solo pipeline serverless, `lima_transit_streaming`, con el catálogo `lima_tr
 Todo corre en Azure Cloud Shell (Bash), que ya trae Azure CLI, Bicep y Python. El CLI de Databricks (v1.27.0) lo instala el script si falta.
 
 ```bash
-git clone https://github.com/<usuario>/lima-transit-streaming.git
+git clone https://github.com/Paradox10101/lima-transit-streaming.git
 cd lima-transit-streaming
-export IMAGEN_SIMULADOR="ghcr.io/<usuario>/lima-transit-simulador:latest"
+export IMAGEN_SIMULADOR="ghcr.io/paradox10101/lima-transit-simulador:latest"
 bash scripts/desplegar.sh
 ```
 
@@ -325,6 +333,7 @@ GitHub Actions las corre en cada cambio.
 - **Watermark de Gold:** un evento atrasado más de 3 minutos ya no cambia las ventanas de Gold que se publicaron, aunque sí llega a Silver.
 - **Un solo target:** el bundle tiene un target, `dev`. Un entorno de producción sería otro target, con su propio catálogo.
 
-## 14. Datos y licencias
+## 14. Licencias
 
-Las rutas son datos de OpenStreetMap, © colaboradores de OpenStreetMap, disponibles bajo la Open Database License (ODbL) 1.0: https://www.openstreetmap.org/copyright
+- **Código:** licencia MIT (archivo [LICENSE](LICENSE)).
+- **Rutas** (`simulador/datos/rutas_lima.geojson`): datos derivados de OpenStreetMap, © colaboradores de OpenStreetMap, disponibles bajo la Open Database License (ODbL) 1.0: https://www.openstreetmap.org/copyright
