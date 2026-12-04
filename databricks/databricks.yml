@@ -20,13 +20,7 @@ variables:
   scope_secretos:
     description: Secret scope que guarda la cadena de conexión de solo escucha
     default: lima-transit
-  correo_alertas:
-    description: Correo que recibe la alerta de congestión; se pasa al desplegar
-  estado_alerta:
-    description: PAUSED fuera de las ventanas de demostración, para no encender el warehouse
-    default: PAUSED
 
 targets:
   dev:
-    mode: development
     default: true

@@ -1,14 +1,26 @@
-resources:
-  sql_warehouses:
-    lima_transit:
-      name: lima-transit-wh
-      cluster_size: 2X-Small
-      warehouse_type: PRO
-      enable_serverless_compute: true
-      min_num_clusters: 1
-      max_num_clusters: 1
-      auto_stop_mins: 5
+bundle:
+  name: lima-transit-alerta
+  engine: direct
 
+variables:
+  catalogo:
+    description: Catálogo de Unity Catalog del proyecto
+    default: lima_transit
+  correo_alertas:
+    description: Correo que recibe la alerta de congestión; se pasa al desplegar
+  estado_alerta:
+    description: PAUSED fuera de las ventanas de demostración, para no encender el warehouse
+    default: PAUSED
+  warehouse_id:
+    description: SQL warehouse que crea el bundle principal
+    lookup:
+      warehouse: lima-transit-wh
+
+targets:
+  dev:
+    default: true
+
+resources:
   alerts:
     congestion:
       display_name: Congestión en corredores de Lima
@@ -16,7 +28,7 @@ resources:
         SELECT count(*) AS episodios
         FROM ${var.catalogo}.gold.episodios_congestion
         WHERE fin >= current_timestamp() - INTERVAL 30 MINUTES
-      warehouse_id: ${resources.sql_warehouses.lima_transit.id}
+      warehouse_id: ${var.warehouse_id}
       evaluation:
         comparison_operator: GREATER_THAN
         source:
