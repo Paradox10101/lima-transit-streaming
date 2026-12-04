@@ -6,13 +6,20 @@ preparar_cli_databricks
 paso "Bundle de la alerta"
 bundle_alerta PAUSED destroy --auto-approve || echo "La alerta no estaba desplegada"
 
-paso "Bundle principal: pipeline con sus tablas, SQL warehouse y secret scope"
+paso "Bundle principal: pipeline con sus tablas, job de la ventana, SQL warehouse y secret scope"
 bundle_principal destroy --auto-approve
 
 paso "Catálogo lima_transit"
 correr_sql "$RAIZ/databricks/bootstrap/borrar_catalogo.sql"
 
 paso "Grupo de recursos $GRUPO: Event Hubs, workspace, Container Apps y registros"
-az group delete --name "$GRUPO" --yes
+az group delete --name "$GRUPO" --yes --no-wait
+for intento in $(seq 1 30); do
+  if [ "$(az group exists --name "$GRUPO")" = "false" ]; then
+    break
+  fi
+  echo "Borrando... ($intento)"
+  sleep 30
+done
 echo "¿Existe todavía el grupo? $(az group exists --name "$GRUPO")"
 az group list --output table

@@ -115,9 +115,10 @@ lima-transit-streaming/
 ├── infra/main.bicep              Event Hubs, workspace serverless, Container Apps y Log Analytics
 ├── databricks/
 │   ├── databricks.yml            bundle principal con el target dev
-│   ├── resources/                pipeline, secret scope y SQL warehouse
+│   ├── resources/                pipeline, job de la ventana, secret scope y SQL warehouse
 │   ├── alerta/databricks.yml     bundle aparte con la alerta de congestión
 │   ├── src/transformations/      bronze.py, silver.py y gold.py
+│   ├── src/ventana/ventana.ipynb job que corre el pipeline durante la ventana de demostración
 │   ├── bootstrap/                SQL para crear y borrar el catálogo
 │   └── consultas/                9 consultas de conciliación y calidad, una por archivo
 ├── scripts/                      desplegar, simular, ventana de demostración, evidencia y borrar
@@ -216,13 +217,20 @@ Un solo pipeline serverless, `lima_transit_streaming`, con el catálogo `lima_tr
 - **Gold usa 3 minutos:** así una ventana se cierra y se publica unos 8 minutos después de empezar, en vez de 15. Un evento atrasado más de 3 minutos queda en Silver, pero ya no cambia una ventana de Gold que se publicó.
 - **Es un intercambio explícito** entre completitud y frescura.
 
-**Disparo:** el pipeline es *triggered*: cada corrida procesa lo que llegó y se detiene. Durante una ventana de demostración, `scripts/ventana_demo.sh` lo corre cada 3 minutos. Fuera de esa ventana no consume nada.
+**Disparo:** el pipeline es *triggered*: cada corrida procesa lo que llegó y se detiene. Fuera de la ventana no consume nada.
+
+**Durante la ventana de demostración** lo dispara el job `lima_transit_ventana` (`src/ventana/ventana.ipynb`):
+- corre el pipeline cada 3 minutos durante 60 minutos;
+- espera 8 minutos;
+- hace una corrida final, que cierra las últimas ventanas de Gold.
+
+Es un job y no un bucle en la terminal porque Azure Cloud Shell *"time out after 20 minutes without interactive activity"* (corta las sesiones con 20 minutos sin actividad del usuario) ([Microsoft Learn](https://learn.microsoft.com/en-us/azure/cloud-shell/faq-troubleshooting)).
 
 ## 7. Alerta de congestión
 
 - **Qué hace:** la alerta SQL `Congestión en corredores de Lima` cuenta los episodios que terminaron en los últimos 30 minutos y manda un correo si hay al menos uno.
 - **Dónde corre:** en un SQL warehouse serverless 2X-Small, que se apaga a los 5 minutos sin uso.
-- **Cuándo se activa:** `ventana_demo.sh` la despliega activa después de la primera corrida del pipeline y la vuelve a pausar al terminar, incluso si el script se corta (`trap EXIT`).
+- **Cuándo se activa:** `ventana_demo.sh` la despliega activa después de la primera corrida del pipeline. `borrar.sh` la elimina; si el entorno se deja para otro día, `pausar_alerta.sh` la pausa.
 - **Por qué es un bundle aparte (`databricks/alerta/`):**
   - su consulta lee `gold.episodios_congestion`, que recién existe después de la primera corrida del pipeline;
   - así el bundle principal se despliega sin depender de esa tabla;
@@ -270,12 +278,11 @@ Sin `IMAGEN_SIMULADOR`, despliega todo menos el job del simulador. El simulador 
 MINUTOS=15 bash scripts/simular_cloudshell.sh
 ```
 
-**Ventana de demostración** (unos 70 minutos):
-1. arranca el simulador en Container Apps;
-2. hace una primera corrida del pipeline;
+**Ventana de demostración:** `ventana_demo.sh` hace lo siguiente y termina en unos 6 minutos:
+1. arranca el simulador en Container Apps, que corre 60 minutos;
+2. hace la primera corrida del pipeline;
 3. activa la alerta;
-4. corre el pipeline cada 3 minutos durante 60 minutos;
-5. espera 8 minutos y hace una corrida final, que cierra las últimas ventanas de Gold.
+4. lanza el job `lima_transit_ventana`, que sigue solo en Azure durante unos 70 minutos. La sesión de Cloud Shell se puede cerrar.
 
 ```bash
 bash scripts/ventana_demo.sh
@@ -287,7 +294,7 @@ bash scripts/ventana_demo.sh
 bash scripts/evidencia.sh
 ```
 
-**Borrar todo:** la alerta, el bundle principal, el catálogo y el grupo de recursos:
+**Borrar todo:** la alerta, el bundle principal, el catálogo y el grupo de recursos. El grupo se borra del lado de Azure (`--no-wait`) y el script solo espera a confirmarlo:
 
 ```bash
 bash scripts/borrar.sh
@@ -325,6 +332,7 @@ Precios de lista en West US 2, de la [API de precios de Azure](https://prices.az
 | Congestión como materialized view sobre las ventanas | Unir ventanas seguidas (*gaps and islands*) es una consulta sobre poco volumen; no necesita estado de streaming |
 | Pipeline triggered y no continuo | Los datos llegan en ventanas de demostración; un pipeline continuo cobraría todo el día |
 | Simulador como job de Container Apps | Corre una ventana y termina; no queda nada encendido |
+| Ventana orquestada por un job de Databricks | No depende de que la sesión de Cloud Shell siga abierta |
 | Bicep para Azure y bundle para Databricks | Cada herramienta administra lo suyo; Bicep no necesita archivo de estado |
 | Imagen en GitHub Container Registry | Las tareas de Azure Container Registry están pausadas en créditos gratuitos |
 

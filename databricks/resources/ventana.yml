@@ -1,0 +1,15 @@
+resources:
+  jobs:
+    lima_ventana:
+      name: lima_transit_ventana
+      max_concurrent_runs: 1
+      tasks:
+        - task_key: ventana
+          notebook_task:
+            notebook_path: ../src/ventana/ventana.ipynb
+            base_parameters:
+              pipeline_id: ${resources.pipelines.lima_streaming.id}
+              minutos: "60"
+              cada_min: "3"
+              espera_final_min: "8"
+          timeout_seconds: 6000

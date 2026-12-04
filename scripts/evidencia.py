@@ -113,6 +113,14 @@ def seccion_pipeline(salida):
                   datetime.fromtimestamp(u["creation_time"] / 1000, timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
                   if u.get("creation_time") else ""] for u in lista]
         salida.append(tabla_markdown(["actualización", "estado", "causa", "creada (UTC)"], filas))
+        salida.append("## Corridas del job de la ventana de demostración\n")
+        job = resumen["resources"]["jobs"]["lima_ventana"]["id"]
+        corridas = correr_json(["databricks", "jobs", "list-runs", "--job-id", str(job), "--output", "json"]) or []
+        corridas = corridas.get("runs", []) if isinstance(corridas, dict) else corridas
+        filas = [[c.get("run_id"), (c.get("state") or {}).get("result_state") or (c.get("status") or {}).get("state"),
+                  datetime.fromtimestamp(c["start_time"] / 1000, timezone.utc).strftime("%Y-%m-%d %H:%M:%S") if c.get("start_time") else "",
+                  round((c.get("run_duration") or 0) / 60000, 1)] for c in corridas]
+        salida.append(tabla_markdown(["corrida", "resultado", "inicio (UTC)", "minutos"], filas))
     except (RuntimeError, KeyError) as error:
         salida.append(f"_No se pudieron listar: {error}_\n")
 
