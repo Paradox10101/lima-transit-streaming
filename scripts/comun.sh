@@ -25,9 +25,20 @@ preparar_cli_databricks() {
   export DATABRICKS_HOST="https://$(salida workspaceUrl)"
   export DATABRICKS_AUTH_TYPE=azure-cli
   USUARIO="$(databricks current-user me --output json | python3 -c 'import json, sys; print(json.load(sys.stdin)["userName"])')"
-  export BUNDLE_VAR_eh_namespace="$(salida ehNamespace)"
-  export BUNDLE_VAR_eh_topico="$(salida ehTopico)"
-  export BUNDLE_VAR_correo_alertas="$USUARIO"
+  EH_NAMESPACE="$(salida ehNamespace)"
+  EH_TOPICO="$(salida ehTopico)"
+}
+
+bundle_principal() {
+  (cd "$RAIZ/databricks" && BUNDLE_VAR_eh_namespace="$EH_NAMESPACE" BUNDLE_VAR_eh_topico="$EH_TOPICO" \
+    databricks bundle "$@" -t dev)
+}
+
+bundle_alerta() {
+  local estado="$1"
+  shift
+  (cd "$RAIZ/databricks/alerta" && BUNDLE_VAR_correo_alertas="$USUARIO" BUNDLE_VAR_estado_alerta="$estado" \
+    databricks bundle "$@" -t dev)
 }
 
 correr_sql() {

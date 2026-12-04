@@ -6,28 +6,34 @@ CADA_MIN="${CADA_MIN:-3}"
 SIMULADOR="${SIMULADOR:-azure}"
 
 preparar_cli_databricks
-cd "$RAIZ/databricks"
-
-pausar_alerta() {
-  paso "Alerta pausada otra vez"
-  BUNDLE_VAR_estado_alerta=PAUSED databricks bundle deploy -t dev > /dev/null
-}
-trap pausar_alerta EXIT
-
-paso "Alerta activa durante la ventana"
-BUNDLE_VAR_estado_alerta=UNPAUSED databricks bundle deploy -t dev > /dev/null
 
 if [ "$SIMULADOR" = "azure" ]; then
-  paso "Simulador en Container Apps por $(salida jobSimulador)"
-  az containerapp job start --resource-group "$GRUPO" --name "$(salida jobSimulador)" --output none
+  paso "Simulador en Container Apps: $(salida jobSimulador)"
+  az extension add --name containerapp --upgrade --only-show-errors
+  az containerapp job start --resource-group "$GRUPO" --name "$(salida jobSimulador)" --output table
+  sleep 60
 fi
+
+paso "Primera corrida del pipeline: crea las tablas de Bronze, Silver y Gold"
+bundle_principal run lima_streaming
+
+paso "Alerta de congestión activa durante la ventana"
+bundle_alerta UNPAUSED deploy
+pausar_alerta() {
+  paso "Alerta pausada otra vez"
+  bundle_alerta PAUSED deploy > /dev/null
+}
+trap pausar_alerta EXIT
 
 paso "Pipeline cada $CADA_MIN minutos durante $MINUTOS minutos"
 FIN=$(( $(date +%s) + MINUTOS * 60 ))
 while [ "$(date +%s)" -lt "$FIN" ]; do
-  databricks bundle run -t dev lima_streaming
   sleep $(( CADA_MIN * 60 ))
+  echo "Corrida de las $(date -u +%H:%M) UTC"
+  bundle_principal run lima_streaming
 done
 
-paso "Corrida final para cerrar las últimas ventanas"
-databricks bundle run -t dev lima_streaming
+paso "Espera de 8 minutos y corrida final, para cerrar las últimas ventanas de Gold"
+sleep 480
+bundle_principal run lima_streaming
+echo "Siguiente paso: bash scripts/evidencia.sh"

@@ -114,12 +114,13 @@ lima-transit-streaming/
 ├── tests/test_simulador.py       pruebas del simulador
 ├── infra/main.bicep              Event Hubs, workspace serverless, Container Apps y Log Analytics
 ├── databricks/
-│   ├── databricks.yml            bundle con el target dev
-│   ├── resources/                pipeline, secret scope, warehouse y alerta
+│   ├── databricks.yml            bundle principal con el target dev
+│   ├── resources/                pipeline, secret scope y SQL warehouse
+│   ├── alerta/databricks.yml     bundle aparte con la alerta de congestión
 │   ├── src/transformations/      bronze.py, silver.py y gold.py
 │   ├── bootstrap/                SQL para crear y borrar el catálogo
-│   └── consultas/evidencia.sql   consultas de conciliación y calidad
-├── scripts/                      desplegar, simular, ventana de demostración y borrar
+│   └── consultas/                9 consultas de conciliación y calidad, una por archivo
+├── scripts/                      desplegar, simular, ventana de demostración, evidencia y borrar
 └── .github/workflows/            pruebas e imagen del simulador
 ```
 
@@ -221,7 +222,11 @@ Un solo pipeline serverless, `lima_transit_streaming`, con el catálogo `lima_tr
 
 - **Qué hace:** la alerta SQL `Congestión en corredores de Lima` cuenta los episodios que terminaron en los últimos 30 minutos y manda un correo si hay al menos uno.
 - **Dónde corre:** en un SQL warehouse serverless 2X-Small, que se apaga a los 5 minutos sin uso.
-- **Cuándo se activa:** se despliega pausada. `ventana_demo.sh` la activa al empezar la ventana y la vuelve a pausar al terminar, incluso si el script se corta (`trap EXIT`).
+- **Cuándo se activa:** `ventana_demo.sh` la despliega activa después de la primera corrida del pipeline y la vuelve a pausar al terminar, incluso si el script se corta (`trap EXIT`).
+- **Por qué es un bundle aparte (`databricks/alerta/`):**
+  - su consulta lee `gold.episodios_congestion`, que recién existe después de la primera corrida del pipeline;
+  - así el bundle principal se despliega sin depender de esa tabla;
+  - el bundle de la alerta encuentra el warehouse por su nombre (`lookup`).
 
 ## 8. Infraestructura como código y CI
 
@@ -230,7 +235,10 @@ Un solo pipeline serverless, `lima_transit_streaming`, con el catálogo `lima_tr
   - el workspace de Databricks en modo `Serverless`;
   - y, cuando se pasa una imagen, el entorno de Container Apps con su job y Log Analytics.
   - Se eligió Bicep porque el estado vive en Azure Resource Manager: no hay archivo de estado que guardar entre sesiones de Cloud Shell.
-- **Bundle (`databricks/`):** declara el pipeline, el secret scope, el warehouse y la alerta.
+- **Bundles (`databricks/`):**
+  - el principal declara el pipeline, el secret scope y el warehouse;
+  - el de `alerta/` declara la alerta;
+  - los dos sin modo `development`, para que los recursos lleven su nombre tal cual.
 - **Catálogo:** se crea con `CREATE CATALOG` en SQL, desde un job serverless de una sola corrida. En un workspace serverless, SQL es una de las vías documentadas para crear catálogos en el almacenamiento por defecto ([Microsoft Learn](https://learn.microsoft.com/en-us/azure/databricks/storage/default-storage)).
 - **GitHub Actions (`.github/workflows/simulador.yml`):**
   - corre las pruebas del simulador en cada cambio;
@@ -249,11 +257,12 @@ bash scripts/desplegar.sh
 ```
 
 `desplegar.sh` hace, en orden:
-1. el grupo de recursos `rg-lima-transit` en West US 2;
-2. la validación y el despliegue del Bicep;
-3. el catálogo y los schemas;
-4. el bundle;
-5. la cadena de conexión de solo escucha en el secret scope.
+1. registra los proveedores de recursos de la suscripción (Event Hubs, Databricks, Container Apps y Log Analytics);
+2. crea el grupo de recursos `rg-lima-transit` en West US 2;
+3. valida y despliega el Bicep;
+4. crea el catálogo y los schemas;
+5. despliega el bundle principal;
+6. guarda la cadena de conexión de solo escucha en el secret scope.
 
 Sin `IMAGEN_SIMULADOR`, despliega todo menos el job del simulador. El simulador se puede correr entonces desde la misma sesión de Cloud Shell:
 
@@ -261,13 +270,24 @@ Sin `IMAGEN_SIMULADOR`, despliega todo menos el job del simulador. El simulador 
 MINUTOS=15 bash scripts/simular_cloudshell.sh
 ```
 
-**Ventana de demostración:** el simulador en Container Apps, el pipeline cada 3 minutos y la alerta activa, durante 60 minutos:
+**Ventana de demostración** (unos 70 minutos):
+1. arranca el simulador en Container Apps;
+2. hace una primera corrida del pipeline;
+3. activa la alerta;
+4. corre el pipeline cada 3 minutos durante 60 minutos;
+5. espera 8 minutos y hace una corrida final, que cierra las últimas ventanas de Gold.
 
 ```bash
 bash scripts/ventana_demo.sh
 ```
 
-**Borrar todo:** bundle, catálogo y grupo de recursos:
+**Evidencia:** ejecuta las consultas de `databricks/consultas/` en el warehouse. Agrega las métricas de Event Hubs, las ejecuciones del simulador y las actualizaciones del pipeline. Deja todo en `~/evidencia_lima_transit_<fecha>.md`:
+
+```bash
+bash scripts/evidencia.sh
+```
+
+**Borrar todo:** la alerta, el bundle principal, el catálogo y el grupo de recursos:
 
 ```bash
 bash scripts/borrar.sh

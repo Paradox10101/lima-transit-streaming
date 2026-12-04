@@ -1,0 +1,134 @@
+import json
+import subprocess
+import sys
+import time
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+RAIZ = Path(__file__).resolve().parent.parent
+CONSULTAS = RAIZ / "databricks" / "consultas"
+ESTADOS_FINALES = {"SUCCEEDED", "FAILED", "CANCELED", "CLOSED"}
+
+
+def correr(comando):
+    resultado = subprocess.run(comando, capture_output=True, text=True)
+    if resultado.returncode != 0:
+        raise RuntimeError(resultado.stderr.strip() or resultado.stdout.strip())
+    return resultado.stdout
+
+
+def correr_json(comando):
+    return json.loads(correr(comando) or "null")
+
+
+def tabla_markdown(columnas, filas):
+    if not filas:
+        return "_Sin filas._\n"
+    lineas = ["| " + " | ".join(columnas) + " |", "|" + "---|" * len(columnas)]
+    for fila in filas:
+        lineas.append("| " + " | ".join("" if v is None else str(v) for v in fila) + " |")
+    return "\n".join(lineas) + "\n"
+
+
+def id_warehouse():
+    for warehouse in correr_json(["databricks", "warehouses", "list", "--output", "json"]) or []:
+        if warehouse.get("name") == "lima-transit-wh":
+            return warehouse["id"]
+    raise RuntimeError("No existe el warehouse lima-transit-wh; falta desplegar el bundle")
+
+
+def ejecutar_sql(warehouse, sentencia):
+    pedido = Path("/tmp/lima_transit_sentencia.json")
+    pedido.write_text(json.dumps({
+        "warehouse_id": warehouse,
+        "statement": sentencia,
+        "wait_timeout": "30s",
+        "on_wait_timeout": "CONTINUE",
+        "format": "JSON_ARRAY",
+        "disposition": "INLINE",
+    }), encoding="utf-8")
+    respuesta = correr_json(["databricks", "api", "post", "/api/2.0/sql/statements", "--json", f"@{pedido}"])
+    while respuesta["status"]["state"] not in ESTADOS_FINALES:
+        time.sleep(3)
+        respuesta = correr_json(["databricks", "api", "get", f"/api/2.0/sql/statements/{respuesta['statement_id']}"])
+    if respuesta["status"]["state"] != "SUCCEEDED":
+        raise RuntimeError(respuesta["status"].get("error", {}).get("message", respuesta["status"]["state"]))
+    columnas = [c["name"] for c in respuesta["manifest"]["schema"]["columns"]]
+    return columnas, respuesta.get("result", {}).get("data_array", [])
+
+
+def seccion_consultas(salida):
+    warehouse = id_warehouse()
+    for archivo in sorted(CONSULTAS.glob("*.sql")):
+        titulo = archivo.stem.split("_", 1)[1].replace("_", " ").capitalize()
+        salida.append(f"## {titulo}\n\nConsulta: `databricks/consultas/{archivo.name}`\n")
+        try:
+            columnas, filas = ejecutar_sql(warehouse, archivo.read_text(encoding="utf-8"))
+            salida.append(tabla_markdown(columnas, filas))
+        except RuntimeError as error:
+            salida.append(f"_No se pudo ejecutar: {error}_\n")
+
+
+def seccion_event_hubs(salida, grupo, namespace):
+    salida.append("## Event Hubs: mensajes de las últimas 6 horas\n")
+    try:
+        recurso = correr(["az", "eventhubs", "namespace", "show", "--resource-group", grupo, "--name", namespace,
+                          "--query", "id", "--output", "tsv"]).strip()
+        inicio = (datetime.now(timezone.utc) - timedelta(hours=6)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        datos = correr_json(["az", "monitor", "metrics", "list", "--resource", recurso,
+                             "--metric", "IncomingMessages", "OutgoingMessages", "IncomingBytes",
+                             "--interval", "PT1H", "--aggregation", "Total", "--start-time", inicio, "--output", "json"])
+        filas = []
+        for metrica in datos.get("value", []):
+            total = sum(p.get("total") or 0 for serie in metrica.get("timeseries", []) for p in serie.get("data", []))
+            filas.append([metrica["name"]["value"], int(total)])
+        salida.append(tabla_markdown(["métrica", "total"], filas))
+    except (RuntimeError, KeyError) as error:
+        salida.append(f"_No se pudieron leer las métricas: {error}_\n")
+
+
+def seccion_simulador(salida, grupo, job):
+    salida.append("## Ejecuciones del simulador en Container Apps\n")
+    if not job:
+        salida.append("_No se desplegó el job del simulador._\n")
+        return
+    try:
+        ejecuciones = correr_json(["az", "containerapp", "job", "execution", "list", "--resource-group", grupo,
+                                   "--name", job, "--output", "json"]) or []
+        filas = [[e.get("name"), e.get("properties", {}).get("status"), e.get("properties", {}).get("startTime"),
+                  e.get("properties", {}).get("endTime")] for e in ejecuciones]
+        salida.append(tabla_markdown(["ejecución", "estado", "inicio", "fin"], filas))
+    except RuntimeError as error:
+        salida.append(f"_No se pudieron listar: {error}_\n")
+
+
+def seccion_pipeline(salida):
+    salida.append("## Actualizaciones del pipeline\n")
+    try:
+        resumen = correr_json(["databricks", "bundle", "summary", "-t", "dev", "--output", "json"])
+        pipeline = resumen["resources"]["pipelines"]["lima_streaming"]["id"]
+        actualizaciones = correr_json(["databricks", "pipelines", "list-updates", pipeline, "--output", "json"])
+        lista = actualizaciones.get("updates", []) if isinstance(actualizaciones, dict) else actualizaciones or []
+        filas = [[u.get("update_id"), u.get("state"), u.get("cause"),
+                  datetime.fromtimestamp(u["creation_time"] / 1000, timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+                  if u.get("creation_time") else ""] for u in lista]
+        salida.append(tabla_markdown(["actualización", "estado", "causa", "creada (UTC)"], filas))
+    except (RuntimeError, KeyError) as error:
+        salida.append(f"_No se pudieron listar: {error}_\n")
+
+
+def main():
+    grupo, namespace, job, destino = sys.argv[1:5]
+    ahora = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    salida = [f"# Evidencia de ejecución, {ahora}\n"]
+    seccion_consultas(salida)
+    seccion_event_hubs(salida, grupo, namespace)
+    seccion_simulador(salida, grupo, job)
+    seccion_pipeline(salida)
+    Path(destino).write_text("\n".join(salida), encoding="utf-8")
+    print("\n".join(salida))
+    print(f"\nGuardado en {destino}")
+
+
+if __name__ == "__main__":
+    main()
