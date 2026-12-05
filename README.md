@@ -15,14 +15,28 @@ Monitor en tiempo real de buses en tres corredores reales de Lima:
 - **Procesamiento:** un pipeline de streaming de Lakeflow en Databricks los limpia, descarta duplicados y eventos atrasados, y calcula la velocidad por tramo.
 - **Salida:** detecta congestiones y avisa por correo.
 
-Toda la infraestructura se levanta y se borra con comandos.
+<table>
+<tr>
+<td width="50%"><a href="docs/img/06_mapa.png"><img src="docs/img/06_mapa.png" alt="Mapa con la última posición de cada bus"></a></td>
+<td width="50%"><a href="docs/img/04_pipeline.png"><img src="docs/img/04_pipeline.png" alt="Grafo del pipeline de Bronze a Gold"></a></td>
+</tr>
+<tr>
+<td>La última posición de cada bus, en un dashboard de Databricks</td>
+<td>El pipeline de streaming, de Bronze a Gold, con su cuarentena</td>
+</tr>
+</table>
+
+**Resultados en Azure** (desplegado y probado el 4 y 5 de diciembre de 2026, en dos corridas; detalle en la [sección 10](#10-evidencia-de-ejecución)):
+
+| Indicador | Resultado |
+|---|---|
+| Volumen | Unos 15.000 eventos por hora, de 21 buses en 3 corredores |
+| Calidad de datos | El 100% de las fallas inyectadas se detectó: 325 duplicados, 70 GPS inválidos y 68 campos vacíos, sin perder ningún mensaje (15.445 de 15.445) |
+| Latencia | 0,11 s en la mediana y 0,12 s en el percentil 95, después de corregir un error del reloj del simulador que la propia evidencia destapó |
+| Congestiones | 5 episodios detectados en las dos corridas y avisados por correo con una alerta SQL |
+| Operación | Toda la infraestructura se levanta y se borra con comandos: Bicep, bundles de Databricks y GitHub Actions |
 
 Es un proyecto propio, hecho por iniciativa personal para practicar streaming de punta a punta en Azure. Las rutas salen de OpenStreetMap; los buses y sus eventos son simulados.
-
-**Estado (diciembre de 2026):** desplegado y probado en Azure el 4 y 5 de diciembre de 2026, en dos corridas. Los resultados, las cifras y las capturas están en la [sección 10](#10-evidencia-de-ejecución):
-- **Cuadre exacto** entre las fallas que inyectó el simulador y las que detectó el pipeline: 15.445 mensajes, 325 duplicados, 70 GPS inválidos y 68 campos vacíos.
-- **Latencia:** 0,11 segundos en la mediana, después de corregir un error del reloj del simulador que la propia evidencia destapó.
-- **Congestiones:** 3 episodios detectados y avisados por correo.
 
 > **English summary.**
 > - **What:** a real-time transit monitor for three real corridors in Lima, Peru.
@@ -34,7 +48,7 @@ Es un proyecto propio, hecho por iniciativa personal para practicar streaming de
 > - **Results:**
 >   - exact reconciliation between injected and detected anomalies (15,445 messages, 325 duplicates, 70 invalid GPS readings, 68 null fields);
 >   - 0.11 s median latency after fixing a simulator clock bug that the evidence itself revealed;
->   - three congestion episodes detected and notified by email (section 10).
+>   - five congestion episodes detected across both runs and notified by email (section 10).
 
 ## Contenido
 
@@ -368,6 +382,8 @@ La latencia es la hora del mensaje en Event Hubs (`timestamp` de Kafka) menos la
 | 1 | Vía Expresa | ida | km 5 | 03:55 a 04:15 | 20 min | 2,9 km/h |
 | 1 | Vía Expresa | vuelta | km 5 | 04:00 a 04:15 | 15 min | 3,0 km/h |
 | 2 | Panamericana Sur | ida | km 19 | 05:20 a 05:35 | 15 min | 3,1 km/h |
+
+La tabla muestra los episodios que había al generar la evidencia de la corrida 2. Al terminar esa corrida, `gold.episodios_congestion` tenía 5 (captura 18a).
 
 - **Correos:** la alerta envió un correo a las 23:20 (corrida 1) y otros a las 00:50 y 01:20 (corrida 2).
   - Su frecuencia de notificación es "una vez": no repite el correo mientras la condición siga activa.
