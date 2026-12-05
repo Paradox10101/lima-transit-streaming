@@ -34,6 +34,7 @@ Monitor en tiempo real de buses en tres corredores reales de Lima:
 | Calidad de datos | El 100% de las fallas inyectadas se detectó: 325 duplicados, 70 GPS inválidos y 68 campos vacíos, sin perder ningún mensaje (15.445 de 15.445) |
 | Latencia | 0,11 s en la mediana y 0,12 s en el percentil 95, después de corregir un error del reloj del simulador que la propia evidencia destapó |
 | Congestiones | 5 episodios detectados en las dos corridas y avisados por correo con una alerta SQL |
+| Costo de Databricks | Unos USD 12 a precio de lista para todo el proyecto, medidos con las tablas `system.billing` (sección 12) |
 | Operación | Toda la infraestructura se levanta y se borra con comandos: Bicep, bundles de Databricks y GitHub Actions |
 
 Es un proyecto propio, hecho por iniciativa personal para practicar streaming de punta a punta en Azure. Las rutas salen de OpenStreetMap; los buses y sus eventos son simulados.
@@ -377,13 +378,15 @@ La latencia es la hora del mensaje en Event Hubs (`timestamp` de Kafka) menos la
 
 ### 10.3 Congestiones y alerta
 
-| Corrida | Corredor | Sentido | Tramo | Inicio y fin (UTC) | Duración | Velocidad promedio |
-|---|---|---|---|---|---|---|
-| 1 | Vía Expresa | ida | km 5 | 03:55 a 04:15 | 20 min | 2,9 km/h |
-| 1 | Vía Expresa | vuelta | km 5 | 04:00 a 04:15 | 15 min | 3,0 km/h |
-| 2 | Panamericana Sur | ida | km 19 | 05:20 a 05:35 | 15 min | 3,1 km/h |
+| Corrida | Corredor | Sentido | Tramo | Inicio y fin (UTC) | Duración | Velocidad promedio | Eventos |
+|---|---|---|---|---|---|---|---|
+| 1 | Vía Expresa | ida | km 5 | 03:55 a 04:15 | 20 min | 2,9 km/h | 574 |
+| 1 | Vía Expresa | vuelta | km 5 | 04:00 a 04:15 | 15 min | 3,0 km/h | 440 |
+| 2 | Panamericana Sur | ida | km 19 | 05:20 a 05:40 | 20 min | 3,3 km/h | 666 |
+| 2 | Vía Expresa | vuelta | km 5 | 05:30 a 05:50 | 20 min | 3,1 km/h | 742 |
+| 2 | Vía Expresa | ida | km 4 | 05:35 a 05:55 | 20 min | 3,8 km/h | 571 |
 
-La tabla muestra los episodios que había al generar la evidencia de la corrida 2. Al terminar esa corrida, `gold.episodios_congestion` tenía 5 (captura 18a).
+Son los valores finales, después del reproceso de la sección 10.4. Por eso los dos primeros episodios tienen unos eventos más que en la evidencia de la corrida 1 (574 en vez de 573 y 440 en vez de 438): el reproceso sumó los eventos atrasados que antes se habían descartado.
 
 - **Correos:** la alerta envió un correo a las 23:20 (corrida 1) y otros a las 00:50 y 01:20 (corrida 2).
   - Su frecuencia de notificación es "una vez": no repite el correo mientras la condición siga activa.
@@ -451,6 +454,10 @@ La tabla muestra los episodios que había al generar la evidencia de la corrida 
 <td><a href="docs/img/08_github_actions.png"><img src="docs/img/08_github_actions.png" alt="GitHub Actions"></a><br>GitHub Actions: pruebas e imagen del simulador</td>
 </tr>
 <tr>
+<td><a href="docs/img/19_costo_por_componente.png"><img src="docs/img/19_costo_por_componente.png" alt="Costo por componente"></a><br>El costo de Databricks por componente, consultado en <code>system.billing</code></td>
+<td><a href="docs/img/20_episodios.png"><img src="docs/img/20_episodios.png" alt="Episodios de congestión"></a><br>Los 5 episodios de congestión de las dos corridas</td>
+</tr>
+<tr>
 <td><a href="docs/img/18_reproceso_antes.png"><img src="docs/img/18_reproceso_antes.png" alt="Conteos antes del reproceso"></a><br>Conteos antes del reproceso</td>
 <td><a href="docs/img/18_reproceso_despues.png"><img src="docs/img/18_reproceso_despues.png" alt="Conteos después del reproceso"></a><br>Conteos después del reproceso</td>
 </tr>
@@ -478,6 +485,36 @@ Precios de lista en West US 2, de la [API de precios de Azure](https://prices.az
 | Databricks serverless, jobs y pipelines | USD 0,45 por DBU-hora | Solo durante las corridas del pipeline |
 | Databricks SQL serverless | USD 0,70 por DBU-hora; el 2X-Small consume 4 DBU por hora | Solo mientras la alerta o un dashboard lo usan |
 | Container Apps, plan de consumo | 180.000 vCPU-segundos gratis al mes por suscripción ([Microsoft Learn](https://learn.microsoft.com/en-us/azure/container-apps/billing)) | 0,25 vCPU durante cada ventana |
+
+**Consumo real de Databricks en las dos corridas,** medido con la tabla `system.billing.usage` unida a `system.billing.list_prices`, a precio de lista:
+
+| Producto | DBU | Costo de lista (USD) |
+|---|---|---|
+| Pipeline (`DLT`) | 11,96 | 5,38 |
+| SQL warehouse | 8,80 | 6,16 |
+| Genie | 2,30 | 0,00: su uso es gratuito hasta el 31 de enero de 2027 ([Microsoft Learn](https://learn.microsoft.com/en-us/azure/databricks/genie/monitor-cost)) |
+| Optimización predictiva | 0,87 | 0,39 |
+| Almacenamiento por defecto | 0,29 | 0,01 |
+| Red y jobs | 0,02 | 0,00 |
+| **Total** | **24,24** | **11,94** |
+
+- **Cómo se consulta:** estas tablas piden ser administrador de la cuenta y del metastore ([Microsoft Learn](https://learn.microsoft.com/en-us/azure/databricks/admin/system-tables/#grant-access-to-system-tables)).
+- **Por qué hubo que crear otra cuenta:** la consola de cuentas no acepta cuentas personales de Microsoft. Se entró con una cuenta organizacional del directorio y desde ahí se asignaron los dos roles.
+
+```sql
+SELECT u.billing_origin_product AS producto,
+       round(sum(u.usage_quantity), 2) AS dbu,
+       round(sum(u.usage_quantity * p.pricing.effective_list.default), 2) AS costo_lista
+FROM system.billing.usage u
+LEFT JOIN system.billing.list_prices p
+  ON u.sku_name = p.sku_name
+ AND u.usage_end_time >= p.price_start_time
+ AND (p.price_end_time IS NULL OR u.usage_end_time < p.price_end_time)
+WHERE u.usage_date >= DATE'2026-12-04'
+  AND u.workspace_id = '<id del workspace>'
+GROUP BY u.billing_origin_product
+ORDER BY dbu DESC
+```
 
 **Guardas:**
 - el pipeline no es continuo;
