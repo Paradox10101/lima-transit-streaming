@@ -7,6 +7,7 @@
 ![Bicep](https://img.shields.io/badge/IaC-Bicep-2E7D32)
 ![GitHub Actions](https://img.shields.io/badge/CI-GitHub_Actions-2088FF?logo=githubactions&logoColor=white)
 [![Simulador](https://github.com/Paradox10101/lima-transit-streaming/actions/workflows/simulador.yml/badge.svg)](https://github.com/Paradox10101/lima-transit-streaming/actions/workflows/simulador.yml)
+[![Calidad](https://github.com/Paradox10101/lima-transit-streaming/actions/workflows/calidad.yml/badge.svg)](https://github.com/Paradox10101/lima-transit-streaming/actions/workflows/calidad.yml)
 ![Licencia MIT](https://img.shields.io/badge/licencia-MIT-lightgrey)
 
 Monitor en tiempo real de buses en tres corredores reales de Lima:
@@ -36,6 +37,7 @@ Monitor en tiempo real de buses en tres corredores reales de Lima:
 | Congestiones | 5 episodios detectados en las dos corridas y avisados por correo con una alerta SQL |
 | Costo de Databricks | Unos USD 12 a precio de lista para todo el proyecto, medidos con las tablas `system.billing` (sección 12) |
 | Operación | Toda la infraestructura se levanta y se borra con comandos: Bicep, bundles de Databricks y GitHub Actions |
+| Calidad del código | CI con Ruff, compilación de Bicep y 29 pruebas: el simulador, el contrato de datos y la lógica de Silver y Gold con Spark |
 
 Es un proyecto propio, hecho por iniciativa personal para practicar streaming de punta a punta en Azure. Las rutas salen de OpenStreetMap; los buses y sus eventos son simulados.
 
@@ -45,6 +47,7 @@ Es un proyecto propio, hecho por iniciativa personal para practicar streaming de
 > - **Pipeline:** a Lakeflow Spark Declarative Pipeline on serverless Azure Databricks lands raw events in Bronze. Silver handles data quality, quarantine and watermark-based deduplication of late and duplicate events. Gold computes 5-minute windowed speed per road segment and detects congestion episodes.
 > - **Serving:** a SQL alert notifies congestion by email.
 > - **Infrastructure:** Bicep for the Azure resources, a Declarative Automation Bundle for the Databricks resources, and GitHub Actions for tests and the container image.
+> - **Quality:** a JSON Schema data contract for the event, and a CI that runs Ruff, compiles the Bicep template and executes 29 tests, including Spark tests of the actual Silver and Gold code (Silver as a real streaming query).
 > - **Status:** deployed and tested on Azure on December 4 and 5, 2026, in two runs.
 > - **Results:**
 >   - exact reconciliation between injected and detected anomalies (15,445 messages, 325 duplicates, 70 invalid GPS readings, 68 null fields);
@@ -132,7 +135,14 @@ lima-transit-streaming/
 │   ├── herramientas/rutas_osm.py  descarga de OpenStreetMap y armado de los corredores
 │   ├── Dockerfile
 │   └── requirements.txt
-├── tests/test_simulador.py       pruebas del simulador
+├── contratos/
+│   └── evento_posicion.schema.json  contrato de datos del evento (JSON Schema 2020-12)
+├── tests/
+│   ├── test_simulador.py         el simulador
+│   ├── test_contrato.py          el contrato contra los eventos del simulador y el esquema de Silver
+│   ├── test_pipeline_silver.py   reglas, cuarentena y deduplicación de Silver, en streaming
+│   ├── test_pipeline_gold.py     ventanas, estado actual y episodios de Gold
+│   └── pipeline_local.py         carga silver.py y gold.py fuera de Databricks
 ├── infra/main.bicep              Event Hubs, workspace serverless, Container Apps y Log Analytics
 ├── databricks/
 │   ├── databricks.yml            bundle principal con el target dev
@@ -146,7 +156,7 @@ lima-transit-streaming/
 ├── docs/
 │   ├── img/                      capturas de la ejecución en Azure
 │   └── evidencia/                salida de evidencia.sh de cada corrida
-└── .github/workflows/            pruebas e imagen del simulador
+└── .github/workflows/            simulador (pruebas e imagen) y calidad (Ruff, Bicep y pruebas con Spark)
 ```
 
 ## 4. Simulador
@@ -209,6 +219,10 @@ python -m lima_sim --destino archivo --archivo eventos.jsonl --duracion-min 60 -
   - `simulador-envio`: solo puede enviar. Su cadena de conexión pasa del Bicep al secreto del job sin salir de Azure (`listKeys()`).
   - `databricks-escucha`: solo puede leer. El script la guarda en el secret scope `lima-transit` y el pipeline la lee con `dbutils.secrets.get`. Nunca aparece en el código ni en el repositorio.
 - **Grupo de consumidores:** `databricks`, propio del pipeline.
+- **Contrato de datos:** [`contratos/evento_posicion.schema.json`](contratos/evento_posicion.schema.json) define el evento válido: campos, tipos, rangos y valores permitidos. Las pruebas comprueban tres cosas:
+  - que los eventos del simulador lo cumplen;
+  - que las fallas inyectadas lo rompen;
+  - que coincide, campo por campo, con el esquema con el que Silver lee el JSON.
 
 ## 6. Pipeline de streaming
 
@@ -276,6 +290,10 @@ Es un job y no un bucle en la terminal porque Azure Cloud Shell *"time out after
   - corre las pruebas del simulador en cada cambio;
   - en `main`, construye la imagen y la publica en `ghcr.io/paradox10101/lima-transit-simulador`.
   - La imagen se construye en GitHub porque las tareas de Azure Container Registry están pausadas para los créditos gratuitos de Azure ([Microsoft Learn](https://learn.microsoft.com/en-us/azure/container-registry/container-registry-tasks-overview)).
+- **Calidad (`.github/workflows/calidad.yml`), en cada push y cada pull request:**
+  - Ruff revisa el código Python (`ruff.toml`);
+  - Bicep compila la plantilla de `infra/`;
+  - corren las 29 pruebas, con Java 21 y Spark 4.3.0 (sección 14).
 
 ## 9. Despliegue paso a paso
 
@@ -565,21 +583,28 @@ ORDER BY dbu DESC
 
 ```bash
 python -m venv .venv
-.venv/Scripts/python -m pip install -r requirements-dev.txt
+.venv/Scripts/python -m pip install -r requirements-dev.txt -r requirements-pipeline.txt
 .venv/Scripts/python -m pytest
 ```
 
-Son 12 pruebas del simulador:
-- las longitudes reales de los corredores;
-- que las posiciones caigan dentro de Lima;
-- el determinismo con semilla;
-- el esquema y los rangos del evento;
-- los duplicados, los atrasados con su hora original, las congestiones, el GPS inválido y los campos vacíos;
-- la lectura de la cadena de conexión de Event Hubs;
-- que en tiempo real espere el intervalo antes de emitir cada paso, para que la hora del evento no quede en el futuro;
-- la ejecución completa a un archivo.
+Son 29 pruebas, y GitHub Actions las corre en cada cambio:
 
-GitHub Actions las corre en cada cambio.
+| Archivo | Pruebas | Qué comprueba |
+|---|---|---|
+| `test_simulador.py` | 12 | Las longitudes reales de los corredores, que las posiciones caigan en Lima, el determinismo con semilla, el esquema y los rangos del evento, cada falla inyectada, la cadena de conexión de Event Hubs, que en tiempo real espere el intervalo antes de emitir y la ejecución completa a un archivo |
+| `test_contrato.py` | 5 | Que el contrato sea un JSON Schema válido, que los eventos sanos lo cumplan, que las fallas inyectadas lo rompan y que coincida con el esquema de Silver |
+| `test_pipeline_silver.py` | 6 | Con Spark en streaming: que cada falla inyectada dispare su regla y solo esa, que la cuarentena guarde el mensaje y su offset, que los duplicados queden en una sola copia y que `tramo_km`, `ocupacion` y `latencia_s` salgan bien |
+| `test_pipeline_gold.py` | 6 | Las ventanas de 5 minutos, la última posición de cada bus y los episodios de congestión: ventanas seguidas, mínimo de 15 minutos, cortes por una ventana rápida o por un hueco, y sentidos y corredores por separado |
+
+**Cómo se prueba el pipeline sin Databricks:**
+- `tests/pipeline_local.py` ejecuta `silver.py` y `gold.py` **sin modificarlos**.
+- Solo reemplaza lo que da Databricks: los decoradores de `pyspark.pipelines`, la configuración del pipeline y la lectura de tablas.
+- Las expectativas de Silver se aplican igual que en el pipeline: se descarta la fila si alguna regla no se cumple.
+- Silver corre como consulta de streaming real (fuente de archivos, `trigger(availableNow=True)` y destino en memoria), porque `dropDuplicatesWithinWatermark` solo existe en streaming.
+- Gold se prueba con DataFrames estáticos.
+- Se usa Spark de código abierto 4.3.0, no el runtime de Databricks.
+
+**En Windows** las pruebas de Silver se saltan: leer archivos en streaming necesita las bibliotecas nativas de Hadoop (`winutils`). Corren en Linux y en GitHub Actions. Las de Gold, el contrato y el simulador corren en cualquier sistema con Java instalado.
 
 ## 15. Límites conocidos
 
