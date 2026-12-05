@@ -44,11 +44,11 @@ def main(entrada=None):
     siguiente = time.monotonic()
     try:
         while simulador.reloj < fin:
-            for clave, evento in simulador.paso():
-                emisor.enviar(clave, evento)
             if not args.sin_espera:
                 siguiente += args.intervalo_s
                 time.sleep(max(0.0, siguiente - time.monotonic()))
+            for clave, evento in simulador.paso():
+                emisor.enviar(clave, evento)
         for clave, evento in simulador.vaciar_atrasados():
             emisor.enviar(clave, evento)
     finally:

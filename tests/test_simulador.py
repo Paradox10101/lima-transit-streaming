@@ -113,6 +113,26 @@ def test_parametros_kafka_desde_cadena_de_conexion():
         parametros_kafka("SharedAccessKey=abc")
 
 
+def test_en_tiempo_real_espera_antes_de_emitir(monkeypatch, capsys):
+    import lima_sim.__main__ as principal
+
+    registro = []
+
+    class EmisorDePrueba:
+        def enviar(self, clave, evento):
+            registro.append("envio")
+
+        def cerrar(self):
+            pass
+
+    monkeypatch.setattr(principal, "crear_emisor", lambda args: EmisorDePrueba())
+    monkeypatch.setattr(principal.time, "sleep", lambda segundos: registro.append("espera"))
+    principal.main(["--duracion-min", "0.25", "--semilla", "3"])
+    assert registro[0] == "espera"
+    assert registro.count("espera") == 3
+    capsys.readouterr()
+
+
 def test_main_genera_archivo_sin_esperar(tmp_path, capsys):
     destino = tmp_path / "eventos.jsonl"
     main(["--destino", "archivo", "--archivo", str(destino), "--duracion-min", "1", "--sin-espera", "--semilla", "9"])
