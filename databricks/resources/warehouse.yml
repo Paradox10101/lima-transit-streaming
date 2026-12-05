@@ -1,6 +1,6 @@
 resources:
   sql_warehouses:
-    lima_transit:
+    lima_transit_wh:
       name: lima-transit-wh
       cluster_size: 2X-Small
       warehouse_type: PRO
