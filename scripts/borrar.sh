@@ -14,12 +14,17 @@ correr_sql "$RAIZ/databricks/bootstrap/borrar_catalogo.sql"
 
 paso "Grupo de recursos $GRUPO: Event Hubs, workspace, Container Apps y registros"
 az group delete --name "$GRUPO" --yes --no-wait
-for intento in $(seq 1 30); do
+for intento in $(seq 1 60); do
   if [ "$(az group exists --name "$GRUPO")" = "false" ]; then
     break
   fi
   echo "Borrando... ($intento)"
   sleep 30
 done
-echo "¿Existe todavía el grupo? $(az group exists --name "$GRUPO")"
+EXISTE="$(az group exists --name "$GRUPO")"
+echo "¿Existe todavía el grupo? $EXISTE"
+if [ "$EXISTE" = "true" ]; then
+  echo "Azure sigue borrando el grupo por su cuenta, aunque se cierre esta sesión."
+  echo "Para confirmarlo más tarde: az group exists --name $GRUPO"
+fi
 az group list --output table
