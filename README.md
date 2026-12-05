@@ -458,6 +458,10 @@ Son los valores finales, después del reproceso de la sección 10.4. Por eso los
 <td><a href="docs/img/20_episodios.png"><img src="docs/img/20_episodios.png" alt="Episodios de congestión"></a><br>Los 5 episodios de congestión de las dos corridas</td>
 </tr>
 <tr>
+<td><a href="docs/img/21_encendidos_del_warehouse.png"><img src="docs/img/21_encendidos_del_warehouse.png" alt="Encendidos del warehouse"></a><br>Encendidos y apagados del warehouse por hora, de <code>system.compute.warehouse_events</code></td>
+<td><a href="docs/img/22_dbu_por_hora.png"><img src="docs/img/22_dbu_por_hora.png" alt="DBU por hora y producto"></a><br>DBU por hora y por producto: el pipeline y el warehouse gastaron parecido</td>
+</tr>
+<tr>
 <td><a href="docs/img/18_reproceso_antes.png"><img src="docs/img/18_reproceso_antes.png" alt="Conteos antes del reproceso"></a><br>Conteos antes del reproceso</td>
 <td><a href="docs/img/18_reproceso_despues.png"><img src="docs/img/18_reproceso_despues.png" alt="Conteos después del reproceso"></a><br>Conteos después del reproceso</td>
 </tr>
@@ -497,6 +501,24 @@ Precios de lista en West US 2, de la [API de precios de Azure](https://prices.az
 | Almacenamiento por defecto | 0,29 | 0,01 |
 | Red y jobs | 0,02 | 0,00 |
 | **Total** | **24,24** | **11,94** |
+
+**Cuándo y por qué se gastó** (DBU por hora, hora de Lima; capturas 21 y 22):
+
+| Hora | Pipeline (DLT) | SQL warehouse | Genie | Encendidos del warehouse |
+|---|---|---|---|---|
+| 22:00 | 1,48 | 0,38 | 0,00 | sin registro |
+| 23:00 | 5,33 | 2,84 | 0,24 | 2 |
+| 00:00 | 2,85 | 3,28 | 2,05 | 5 |
+| 01:00 | 2,30 | 2,31 | 0,00 | 4 |
+
+- **El warehouse costó tanto como el pipeline.**
+  - Un 2X-Small consume 4 DBU por hora: los 2,84, 3,28 y 2,31 DBU equivalen a estar encendido de 35 a 49 minutos de cada hora.
+  - En esas tres horas se encendió 11 veces (`system.compute.warehouse_events`).
+- **Quién lo encendía:**
+  - la alerta, cada 10 minutos;
+  - el dashboard, Genie y las consultas de la evidencia.
+  - Cada encendido dura al menos los 5 minutos de autoapagado.
+- **Lección:** con poco volumen, la capa de consulta puede costar tanto como el procesamiento. La frecuencia de la alerta y el autoapagado del warehouse pesan en la factura tanto como el pipeline. Por eso la alerta se pausa fuera de las ventanas.
 
 - **Cómo se consulta:** estas tablas piden ser administrador de la cuenta y del metastore ([Microsoft Learn](https://learn.microsoft.com/en-us/azure/databricks/admin/system-tables/#grant-access-to-system-tables)).
 - **Por qué hubo que crear otra cuenta:** la consola de cuentas no acepta cuentas personales de Microsoft. Se entró con una cuenta organizacional del directorio y desde ahí se asignaron los dos roles.
