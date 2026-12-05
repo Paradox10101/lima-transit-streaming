@@ -8,6 +8,9 @@ from pathlib import Path
 RAIZ = Path(__file__).resolve().parent.parent
 CONSULTAS = RAIZ / "databricks" / "consultas"
 ESTADOS_FINALES = {"SUCCEEDED", "FAILED", "CANCELED", "CLOSED"}
+METRICAS_EVENT_HUBS = ("IncomingMessages", "OutgoingMessages", "IncomingBytes")
+HORAS_METRICAS = 12
+FORMATO_UTC = "%Y-%m-%dT%H:%M:%SZ"
 
 
 def correr(comando):
@@ -69,20 +72,36 @@ def seccion_consultas(salida):
             salida.append(f"_No se pudo ejecutar: {error}_\n")
 
 
+def totales_por_hora(datos):
+    por_hora = {}
+    for metrica in (datos or {}).get("value", []):
+        nombre = metrica["name"]["value"]
+        for serie in metrica.get("timeseries", []):
+            for punto in serie.get("data", []):
+                if punto.get("total"):
+                    hora = por_hora.setdefault(punto["timeStamp"][:16].replace("T", " "), {})
+                    hora[nombre] = hora.get(nombre, 0) + punto["total"]
+    return por_hora
+
+
 def seccion_event_hubs(salida, grupo, namespace):
-    salida.append("## Event Hubs: mensajes de las últimas 6 horas\n")
+    salida.append(f"## Event Hubs: mensajes por hora, últimas {HORAS_METRICAS} horas\n")
     try:
         recurso = correr(["az", "eventhubs", "namespace", "show", "--resource-group", grupo, "--name", namespace,
                           "--query", "id", "--output", "tsv"]).strip()
-        inicio = (datetime.now(timezone.utc) - timedelta(hours=6)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        fin = datetime.now(timezone.utc)
+        inicio = fin - timedelta(hours=HORAS_METRICAS)
         datos = correr_json(["az", "monitor", "metrics", "list", "--resource", recurso,
-                             "--metric", "IncomingMessages", "OutgoingMessages", "IncomingBytes",
-                             "--interval", "PT1H", "--aggregation", "Total", "--start-time", inicio, "--output", "json"])
-        filas = []
-        for metrica in datos.get("value", []):
-            total = sum(p.get("total") or 0 for serie in metrica.get("timeseries", []) for p in serie.get("data", []))
-            filas.append([metrica["name"]["value"], int(total)])
-        salida.append(tabla_markdown(["métrica", "total"], filas))
+                             "--metrics", *METRICAS_EVENT_HUBS, "--interval", "PT1H", "--aggregation", "Total",
+                             "--start-time", inicio.strftime(FORMATO_UTC), "--end-time", fin.strftime(FORMATO_UTC),
+                             "--output", "json"])
+        por_hora = totales_por_hora(datos)
+        if not por_hora:
+            salida.append("_Sin mensajes en la ventana consultada._\n")
+            return
+        filas = [[hora] + [int(valores.get(m, 0)) for m in METRICAS_EVENT_HUBS] for hora, valores in sorted(por_hora.items())]
+        filas.append(["total"] + [int(sum(v.get(m, 0) for v in por_hora.values())) for m in METRICAS_EVENT_HUBS])
+        salida.append(tabla_markdown(["hora (UTC)", *METRICAS_EVENT_HUBS], filas))
     except (RuntimeError, KeyError) as error:
         salida.append(f"_No se pudieron leer las métricas: {error}_\n")
 
