@@ -265,7 +265,7 @@ bash scripts/desplegar.sh
 ```
 
 `desplegar.sh` hace, en orden:
-1. registra los proveedores de recursos de la suscripción (Event Hubs, Databricks, Container Apps y Log Analytics);
+1. registra los proveedores de recursos de la suscripción (Event Hubs, Databricks, Container Apps, Log Analytics y Azure Monitor, que hace falta para ver las métricas);
 2. crea el grupo de recursos `rg-lima-transit` en West US 2;
 3. valida y despliega el Bicep;
 4. crea el catálogo y los schemas;

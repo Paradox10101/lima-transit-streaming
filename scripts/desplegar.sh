@@ -6,7 +6,7 @@ SIMULADOR=false
 if [ -n "$IMAGEN" ]; then SIMULADOR=true; fi
 
 paso "Proveedores de recursos de la suscripción"
-for proveedor in Microsoft.EventHub Microsoft.Databricks Microsoft.App Microsoft.OperationalInsights; do
+for proveedor in Microsoft.EventHub Microsoft.Databricks Microsoft.App Microsoft.OperationalInsights Microsoft.Insights; do
   az provider register --namespace "$proveedor" --wait --output none
   echo "$proveedor: $(az provider show --namespace "$proveedor" --query registrationState --output tsv)"
 done
