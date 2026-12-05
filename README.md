@@ -19,10 +19,10 @@ Toda la infraestructura se levanta y se borra con comandos.
 
 Es un proyecto propio, hecho por iniciativa personal para practicar streaming de punta a punta en Azure. Las rutas salen de OpenStreetMap; los buses y sus eventos son simulados.
 
-**Estado (diciembre de 2026):**
-- **Funcionando:** el simulador, sus pruebas y la integración continua.
-- **Listo para correr:** el despliegue en Azure.
-- **Pendiente:** su evidencia (conteos, latencias y capturas) se agrega a este README después de la primera ejecución.
+**Estado (diciembre de 2026):** desplegado y probado en Azure el 4 y 5 de diciembre de 2026, en dos corridas. Los resultados, las cifras y las capturas están en la [sección 10](#10-evidencia-de-ejecución):
+- **Cuadre exacto** entre las fallas que inyectó el simulador y las que detectó el pipeline: 15.445 mensajes, 325 duplicados, 70 GPS inválidos y 68 campos vacíos.
+- **Latencia:** 0,11 segundos en la mediana, después de corregir un error del reloj del simulador que la propia evidencia destapó.
+- **Congestiones:** 3 episodios detectados y avisados por correo.
 
 > **English summary.**
 > - **What:** a real-time transit monitor for three real corridors in Lima, Peru.
@@ -30,7 +30,11 @@ Es un proyecto propio, hecho por iniciativa personal para practicar streaming de
 > - **Pipeline:** a Lakeflow Spark Declarative Pipeline on serverless Azure Databricks lands raw events in Bronze. Silver handles data quality, quarantine and watermark-based deduplication of late and duplicate events. Gold computes 5-minute windowed speed per road segment and detects congestion episodes.
 > - **Serving:** a SQL alert notifies congestion by email.
 > - **Infrastructure:** Bicep for the Azure resources, a Declarative Automation Bundle for the Databricks resources, and GitHub Actions for tests and the container image.
-> - **Status:** the simulator, its tests and CI run today; execution evidence from Azure will be added after the first deployment.
+> - **Status:** deployed and tested on Azure on December 4 and 5, 2026, in two runs.
+> - **Results:**
+>   - exact reconciliation between injected and detected anomalies (15,445 messages, 325 duplicates, 70 invalid GPS readings, 68 null fields);
+>   - 0.11 s median latency after fixing a simulator clock bug that the evidence itself revealed;
+>   - three congestion episodes detected and notified by email (section 10).
 
 ## Contenido
 
@@ -43,11 +47,13 @@ Es un proyecto propio, hecho por iniciativa personal para practicar streaming de
 7. [Alerta de congestión](#7-alerta-de-congestión)
 8. [Infraestructura como código y CI](#8-infraestructura-como-código-y-ci)
 9. [Despliegue paso a paso](#9-despliegue-paso-a-paso)
-10. [Costos y cómo se controlan](#10-costos-y-cómo-se-controlan)
-11. [Decisiones de diseño](#11-decisiones-de-diseño)
-12. [Pruebas](#12-pruebas)
-13. [Límites conocidos](#13-límites-conocidos)
-14. [Licencias](#14-licencias)
+10. [Evidencia de ejecución](#10-evidencia-de-ejecución)
+11. [Problemas encontrados en la ejecución y cómo se resolvieron](#11-problemas-encontrados-en-la-ejecución-y-cómo-se-resolvieron)
+12. [Costos y cómo se controlan](#12-costos-y-cómo-se-controlan)
+13. [Decisiones de diseño](#13-decisiones-de-diseño)
+14. [Pruebas](#14-pruebas)
+15. [Límites conocidos](#15-límites-conocidos)
+16. [Licencias](#16-licencias)
 
 ## 1. Qué resuelve
 
@@ -122,6 +128,9 @@ lima-transit-streaming/
 │   ├── bootstrap/                SQL para crear y borrar el catálogo
 │   └── consultas/                9 consultas de conciliación y calidad, una por archivo
 ├── scripts/                      desplegar, simular, ventana de demostración, evidencia y borrar
+├── docs/
+│   ├── img/                      capturas de la ejecución en Azure
+│   └── evidencia/                salida de evidencia.sh de cada corrida
 └── .github/workflows/            pruebas e imagen del simulador
 ```
 
@@ -257,6 +266,8 @@ Es un job y no un bucle en la terminal porque Azure Cloud Shell *"time out after
 
 Todo corre en Azure Cloud Shell (Bash), que ya trae Azure CLI, Bicep y Python. El CLI de Databricks (v1.27.0) lo instala el script si falta.
 
+Cloud Shell sin cuenta de almacenamiento es efímero: si la sesión se reinicia, se pierde lo que había en ella ([Microsoft Learn](https://learn.microsoft.com/en-us/azure/cloud-shell/get-started/ephemeral)). Basta con clonar el repositorio de nuevo: los scripts se pueden volver a correr.
+
 ```bash
 git clone https://github.com/Paradox10101/lima-transit-streaming.git
 cd lima-transit-streaming
@@ -302,7 +313,146 @@ bash scripts/borrar.sh
 
 Las variables `GRUPO`, `UBICACION`, `MINUTOS`, `CADA_MIN` y `SIMULADOR` (`azure` o `ninguno`) cambian los valores por defecto.
 
-## 10. Costos y cómo se controlan
+## 10. Evidencia de ejecución
+
+Se desplegó y se probó en una suscripción de Azure (West US 2) el 4 y 5 de diciembre de 2026, hora de Lima (UTC-5), en dos corridas:
+- **Corrida 1:** simulador de 60 minutos (22:46 a 23:46) y ventana de demostración de 71,8 minutos, con 12 corridas del pipeline, todas en `COMPLETED`.
+- **Corrida 2:** simulador con la corrección del reloj (sección 11) y ventana de 31 minutos, para medir la latencia real y repetir la prueba de congestión.
+
+La salida completa de `evidencia.sh` de cada corrida está en [docs/evidencia/](docs/evidencia/).
+
+### 10.1 Cuadre entre lo inyectado y lo detectado
+
+Al terminar, el simulador imprime cuántas fallas inyectó:
+
+```json
+{"resumen": {"eventos_generados": 15120, "atrasados": 128, "eventos_emitidos": 15445, "duplicados": 325, "gps_invalidos": 70, "campos_nulos": 68, "congestiones_iniciadas": 3}}
+```
+
+El pipeline las detectó todas (corrida 1):
+
+| Prueba | Simulador | Pipeline | Resultado |
+|---|---|---|---|
+| Mensajes | 15.445 emitidos | 15.445 filas en `bronze.eventos_crudos` | Exacto, sin pérdida |
+| Eventos distintos | 15.120 generados | 15.120 valores de `evento_id` | Exacto |
+| Duplicados | 325 | 325 | Exacto |
+| GPS en (0, 0) | 70 | 70 fallas de `gps_en_lima` en el event log | Exacto |
+| Campos vacíos | 68 | 36 fallas de `velocidad_valida` y 32 de `pasajeros_validos` | Exacto |
+| Atrasados | 128 | 112 aceptados dentro del watermark y 16 descartados | Coherente |
+
+**Silver cuadra al evento:**
+- de los 15.120 eventos distintos, el watermark descartó 16;
+- las expectativas evaluaron los 15.104 restantes;
+- 137 fallaron alguna regla (uno falló dos);
+- quedan 14.967 filas en `silver.posiciones`.
+
+### 10.2 Latencia
+
+La latencia es la hora del mensaje en Event Hubs (`timestamp` de Kafka) menos la hora del evento (`ts_evento`):
+
+| Hora de ingesta (UTC) | Corrida | Eventos | p50 | p95 | p99 |
+|---|---|---|---|---|---|
+| 03:00 | 1 | 3.295 | -4,88 s | -4,87 s | -4,82 s |
+| 04:00 | 1 | 11.672 | -4,88 s | -4,87 s | -4,84 s |
+| 05:00 | 2 | 7.109 | **0,11 s** | **0,12 s** | **0,13 s** |
+
+- **La latencia negativa de la corrida 1 destapó un error del simulador:** generaba cada paso antes de esperar el intervalo, así que cada evento salía con una hora 5 segundos en el futuro.
+- **El arreglo:** se corrigió con una prueba nueva (sección 11).
+- **Resultado en la corrida 2:** 0,11 segundos en la mediana.
+- **El máximo (de 725 a 870 segundos)** corresponde a los eventos atrasados a propósito, que son menos del 1%.
+
+### 10.3 Congestiones y alerta
+
+| Corrida | Corredor | Sentido | Tramo | Inicio y fin (UTC) | Duración | Velocidad promedio |
+|---|---|---|---|---|---|---|
+| 1 | Vía Expresa | ida | km 5 | 03:55 a 04:15 | 20 min | 2,9 km/h |
+| 1 | Vía Expresa | vuelta | km 5 | 04:00 a 04:15 | 15 min | 3,0 km/h |
+| 2 | Panamericana Sur | ida | km 19 | 05:20 a 05:35 | 15 min | 3,1 km/h |
+
+- **Correos:** la alerta envió un correo a las 23:20 (corrida 1) y otros a las 00:50 y 01:20 (corrida 2).
+  - Su frecuencia de notificación es "una vez": no repite el correo mientras la condición siga activa.
+  - Vuelve a avisar recién después de un estado "De acuerdo".
+- **En la corrida 1 el simulador inició 3 congestiones:**
+  - la de la Vía Expresa se detectó en los dos sentidos;
+  - las 2 de la Panamericana Sur no llegaron a 15 minutos seguidos bajo 5 km/h en un mismo kilómetro, porque 7 buses en 32 km dejan tramos sin datos;
+  - la velocidad mínima de una ventana de ese corredor (2,9 km/h) muestra que sí ocurrieron (sección 15).
+
+### 10.4 Pruebas adicionales
+
+**Un evento de prueba enviado a mano:**
+- **Cómo se envió:** desde el Explorador de datos de Event Hubs ([Microsoft Learn](https://learn.microsoft.com/en-us/azure/event-hubs/event-hubs-data-explorer)), con el rol de datos Azure Event Hubs Data Owner asignado por CLI.
+- **Qué llevaba:** el evento `prueba-manual-001`, con GPS en (0, 0).
+- **Resultado:** después de una corrida del pipeline quedó en `silver.eventos_rechazados` con la regla `gps_en_lima`, en la partición 1 con el offset 14697.
+
+**Reproceso desde Bronze** (actualización completa del pipeline, después de las dos corridas):
+
+| Momento | Bronze | Silver | Cuarentena | Ventanas de Gold | Episodios | Descartados por watermark |
+|---|---|---|---|---|---|---|
+| Antes | 30.888 | 29.935 | 288 | 1.133 | 5 | 21 |
+| Después | 30.888 | **29.956** | 288 | 1.133 | 5 | **0** |
+
+- **Bronze no se reinicia** (`pipelines.reset.allowed = false`): el reproceso no depende de lo que Event Hubs todavía retenga.
+- **Silver ganó los 21 eventos que antes había descartado por llegar tarde.** Al reprocesar todo en un solo lote, el watermark todavía no había avanzado.
+- **Conclusión:** lo que descarta un watermark depende del orden y del agrupamiento en que llegan los datos, no solo de los datos.
+
+### 10.5 Capturas
+
+<table>
+<tr>
+<td width="50%"><a href="docs/img/01_grupo_de_recursos.png"><img src="docs/img/01_grupo_de_recursos.png" alt="Grupo de recursos"></a><br>Los 5 recursos creados por Bicep y el final de <code>desplegar.sh</code> en Cloud Shell</td>
+<td width="50%"><a href="docs/img/13_bicep.png"><img src="docs/img/13_bicep.png" alt="Despliegue de Bicep"></a><br>El despliegue de Bicep <code>lima-transit</code>, correcto en 1 minuto y 25 segundos</td>
+</tr>
+<tr>
+<td><a href="docs/img/03_simulador_terminado.png"><img src="docs/img/03_simulador_terminado.png" alt="Simulador en Container Apps"></a><br>El simulador como job de Container Apps: una ejecución de 1 hora, terminada con éxito</td>
+<td><a href="docs/img/03_resumen_del_simulador.png"><img src="docs/img/03_resumen_del_simulador.png" alt="Resumen del simulador"></a><br>El resumen de fallas inyectadas, leído del registro del contenedor</td>
+</tr>
+<tr>
+<td><a href="docs/img/02_event_hubs_mensajes.png"><img src="docs/img/02_event_hubs_mensajes.png" alt="Métricas de Event Hubs"></a><br>Event Hubs en 6 horas: mensajes entrantes (azul) y lecturas del pipeline por lotes (rosado)</td>
+<td><a href="docs/img/15_evento_crudo.png"><img src="docs/img/15_evento_crudo.png" alt="Evento en el Explorador de datos"></a><br>Un evento tal como llegó a Event Hubs, en el Explorador de datos</td>
+</tr>
+<tr>
+<td><a href="docs/img/04_pipeline.png"><img src="docs/img/04_pipeline.png" alt="Grafo del pipeline"></a><br>El pipeline: Bronze, Silver con cuarentena y Gold</td>
+<td><a href="docs/img/05_expectativas.png"><img src="docs/img/05_expectativas.png" alt="Expectativas de Silver"></a><br>Las reglas de calidad de Silver y lo que descartó cada una</td>
+</tr>
+<tr>
+<td><a href="docs/img/10_linaje.png"><img src="docs/img/10_linaje.png" alt="Linaje en Unity Catalog"></a><br>El linaje en Unity Catalog, de Bronze a <code>episodios_congestion</code></td>
+<td><a href="docs/img/09_ventanas.png"><img src="docs/img/09_ventanas.png" alt="Ventanas de demostración"></a><br>Las dos ventanas de demostración, orquestadas por el job <code>lima_transit_ventana</code></td>
+</tr>
+<tr>
+<td><a href="docs/img/06_mapa.png"><img src="docs/img/06_mapa.png" alt="Mapa de buses"></a><br>Dashboard: la última posición de cada bus en los tres corredores</td>
+<td><a href="docs/img/11_genie.png"><img src="docs/img/11_genie.png" alt="Agente de Genie"></a><br>Un agente de Genie responde en español con las mismas cifras de la evidencia</td>
+</tr>
+<tr>
+<td><a href="docs/img/07_correo_alerta.png"><img src="docs/img/07_correo_alerta.png" alt="Correo de la alerta"></a><br>El correo de la alerta de congestión</td>
+<td><a href="docs/img/07_alerta_historial.png"><img src="docs/img/07_alerta_historial.png" alt="Historial de la alerta"></a><br>El historial de la alerta en la corrida 2: tres disparos y dos correos</td>
+</tr>
+<tr>
+<td><a href="docs/img/12_latencia.png"><img src="docs/img/12_latencia.png" alt="Latencia de la corrida 2"></a><br>La latencia de la corrida 2: 0,11 segundos en la mediana</td>
+<td><a href="docs/img/16_evento_enviado.png"><img src="docs/img/16_evento_enviado.png" alt="Evento de prueba enviado"></a><br>El evento de prueba enviado desde el Explorador de datos</td>
+</tr>
+<tr>
+<td><a href="docs/img/17_cuarentena.png"><img src="docs/img/17_cuarentena.png" alt="Evento de prueba en la cuarentena"></a><br>El evento de prueba en la cuarentena, con la regla que falló</td>
+<td><a href="docs/img/08_github_actions.png"><img src="docs/img/08_github_actions.png" alt="GitHub Actions"></a><br>GitHub Actions: pruebas e imagen del simulador</td>
+</tr>
+<tr>
+<td><a href="docs/img/18_reproceso_antes.png"><img src="docs/img/18_reproceso_antes.png" alt="Conteos antes del reproceso"></a><br>Conteos antes del reproceso</td>
+<td><a href="docs/img/18_reproceso_despues.png"><img src="docs/img/18_reproceso_despues.png" alt="Conteos después del reproceso"></a><br>Conteos después del reproceso</td>
+</tr>
+</table>
+
+## 11. Problemas encontrados en la ejecución y cómo se resolvieron
+
+| Síntoma | Causa | Solución |
+|---|---|---|
+| El despliegue del bundle falló: *"multiple resources or scripts have been defined with the same key: lima_transit"* | El secret scope y el SQL warehouse usaban la misma clave dentro del bundle | Claves distintas ([`50c408b`](https://github.com/Paradox10101/lima-transit-streaming/commit/50c408b)) |
+| Las métricas de Event Hubs decían "No se encuentra el recurso" ([captura](docs/img/problema_metricas_sin_insights.png)) | La suscripción no tenía registrado `Microsoft.Insights`, que los gráficos de métricas necesitan ([Microsoft Learn](https://learn.microsoft.com/en-us/azure/azure-monitor/metrics/metrics-troubleshoot)) | `desplegar.sh` lo registra ([`e3926c3`](https://github.com/Paradox10101/lima-transit-streaming/commit/e3926c3)) |
+| Latencia negativa (-4,88 s) | El simulador generaba cada paso antes de esperar el intervalo | Espera antes de generar, con una prueba nueva ([`d5a0ad9`](https://github.com/Paradox10101/lima-transit-streaming/commit/d5a0ad9)) |
+| `evidencia.sh` mostraba 0 mensajes en Event Hubs | `az monitor metrics list` con solo `--start-time` calcula el fin sumando el desfase por defecto de 1 hora ([Microsoft Learn](https://learn.microsoft.com/en-us/cli/azure/monitor/metrics?view=azure-cli-latest#az-monitor-metrics-list)) | Se pasan el inicio y el fin, y se muestra hora por hora ([`e4f101e`](https://github.com/Paradox10101/lima-transit-streaming/commit/e4f101e)) |
+| La cuarentena contaba 72 GPS inválidos y el event log 70 | La cuarentena lee Bronze antes de deduplicar | La consulta 04 muestra filas y eventos distintos por separado ([`e4f101e`](https://github.com/Paradox10101/lima-transit-streaming/commit/e4f101e)) |
+| GitHub Actions avisaba que Node 20 está en desuso | Las acciones usaban versiones con Node 20, que GitHub retiró de sus runners ([GitHub Changelog](https://github.blog/changelog/2025-09-19-deprecation-of-node-20-on-github-actions-runners/)) | Versiones con Node 24 ([`b90267f`](https://github.com/Paradox10101/lima-transit-streaming/commit/b90267f)) |
+| Cloud Shell se reinició y se perdió el repositorio clonado | Sin cuenta de almacenamiento, Cloud Shell es efímero ([Microsoft Learn](https://learn.microsoft.com/en-us/azure/cloud-shell/get-started/ephemeral)) | Se clona de nuevo; los scripts se pueden volver a correr sin romper nada |
+
+## 12. Costos y cómo se controlan
 
 Precios de lista en West US 2, de la [API de precios de Azure](https://prices.azure.com/api/retail/prices), consultados el 2 de diciembre de 2026:
 
@@ -320,7 +470,7 @@ Precios de lista en West US 2, de la [API de precios de Azure](https://prices.az
 - el simulador corre una sola vez por ventana y termina;
 - `borrar.sh` deja la suscripción vacía.
 
-## 11. Decisiones de diseño
+## 13. Decisiones de diseño
 
 | Decisión | Motivo |
 |---|---|
@@ -336,7 +486,7 @@ Precios de lista en West US 2, de la [API de precios de Azure](https://prices.az
 | Bicep para Azure y bundle para Databricks | Cada herramienta administra lo suyo; Bicep no necesita archivo de estado |
 | Imagen en GitHub Container Registry | Las tareas de Azure Container Registry están pausadas en créditos gratuitos |
 
-## 12. Pruebas
+## 14. Pruebas
 
 ```bash
 python -m venv .venv
@@ -344,24 +494,28 @@ python -m venv .venv
 .venv/Scripts/python -m pytest
 ```
 
-Son 11 pruebas del simulador:
+Son 12 pruebas del simulador:
 - las longitudes reales de los corredores;
 - que las posiciones caigan dentro de Lima;
 - el determinismo con semilla;
 - el esquema y los rangos del evento;
 - los duplicados, los atrasados con su hora original, las congestiones, el GPS inválido y los campos vacíos;
 - la lectura de la cadena de conexión de Event Hubs;
+- que en tiempo real espere el intervalo antes de emitir cada paso, para que la hora del evento no quede en el futuro;
 - la ejecución completa a un archivo.
 
 GitHub Actions las corre en cada cambio.
 
-## 13. Límites conocidos
+## 15. Límites conocidos
 
 - **Datos simulados:** los buses y sus eventos no son reales. Lo real es la geometría de las vías.
 - **Watermark de Gold:** un evento atrasado más de 3 minutos ya no cambia las ventanas de Gold que se publicaron, aunque sí llega a Silver.
 - **Un solo target:** el bundle tiene un target, `dev`. Un entorno de producción sería otro target, con su propio catálogo.
+- **Cobertura:** con 7 buses en 32 km, la Panamericana Sur deja tramos sin datos. Una congestión puede no sumar 15 minutos seguidos en un mismo kilómetro y no detectarse (sección 10.3).
+- **Qué mide la latencia:** el tramo del simulador a Event Hubs. Con el pipeline triggered, un evento llega a Gold en la corrida siguiente, cada 3 a 6 minutos durante la ventana.
+- **Watermark y reproceso:** al reprocesar desde Bronze en un solo lote, el watermark puede descartar menos eventos que en la ejecución original (sección 10.4).
 
-## 14. Licencias
+## 16. Licencias
 
 - **Código:** licencia MIT (archivo [LICENSE](LICENSE)).
 - **Rutas** (`simulador/datos/rutas_lima.geojson`): datos derivados de OpenStreetMap, © colaboradores de OpenStreetMap, disponibles bajo la Open Database License (ODbL) 1.0: https://www.openstreetmap.org/copyright
