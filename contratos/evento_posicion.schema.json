@@ -1,0 +1,79 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Paradox10101/lima-transit-streaming/blob/main/contratos/evento_posicion.schema.json",
+  "title": "Evento de posición de un bus",
+  "description": "Mensaje que el simulador publica en el event hub posiciones-buses, con bus_id como clave. Un evento válido cumple este contrato; los que no lo cumplen terminan en silver.eventos_rechazados. La regla pasajeros <= capacidad cruza dos campos y la valida Silver (pasajeros_validos).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "evento_id",
+    "bus_id",
+    "corredor",
+    "sentido",
+    "ts_evento",
+    "lat",
+    "lon",
+    "km_ruta",
+    "velocidad_kmh",
+    "pasajeros",
+    "capacidad",
+    "version_esquema"
+  ],
+  "properties": {
+    "evento_id": {
+      "description": "Identificador único del evento; un duplicado repite el mismo valor",
+      "type": "string",
+      "format": "uuid"
+    },
+    "bus_id": {
+      "description": "Código del bus: prefijo del corredor y número",
+      "type": "string",
+      "minLength": 1
+    },
+    "corredor": {
+      "type": "string",
+      "enum": ["javier_prado", "via_expresa", "panamericana_sur"]
+    },
+    "sentido": {
+      "type": "string",
+      "enum": ["ida", "vuelta"]
+    },
+    "ts_evento": {
+      "description": "Hora del evento en el bus, en UTC con formato ISO 8601",
+      "type": "string",
+      "format": "date-time"
+    },
+    "lat": {
+      "type": "number",
+      "minimum": -12.35,
+      "maximum": -11.70
+    },
+    "lon": {
+      "type": "number",
+      "minimum": -77.25,
+      "maximum": -76.70
+    },
+    "km_ruta": {
+      "description": "Progresiva del bus en su corredor, en kilómetros",
+      "type": "number",
+      "minimum": 0
+    },
+    "velocidad_kmh": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 120
+    },
+    "pasajeros": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "capacidad": {
+      "type": "integer",
+      "exclusiveMinimum": 0
+    },
+    "version_esquema": {
+      "type": "integer",
+      "const": 1
+    }
+  }
+}
